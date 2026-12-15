@@ -1,0 +1,30 @@
+server:
+  port: ${BACKEND_PORT:8080}
+
+spring:
+  application:
+    name: sentinelai-backend
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/sentinelai}
+    username: ${SPRING_DATASOURCE_USERNAME:sentinelai}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    root: INFO
+    "[com.sentinelai]": INFO
+    "[org.springframework.web]": INFO
+    "[org.hibernate.SQL]": WARN

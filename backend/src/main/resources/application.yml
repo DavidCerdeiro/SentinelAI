@@ -5,7 +5,7 @@ spring:
   application:
     name: sentinelai-backend
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/sentinelai}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/sentinelai}
     username: ${SPRING_DATASOURCE_USERNAME:sentinelai}
     password: ${SPRING_DATASOURCE_PASSWORD:}
     driver-class-name: org.postgresql.Driver

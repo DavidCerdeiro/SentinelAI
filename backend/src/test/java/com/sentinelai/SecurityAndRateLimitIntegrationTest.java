@@ -16,12 +16,14 @@ import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
 import java.math.BigDecimal;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,26 +38,32 @@ class SecurityAndRateLimitIntegrationTest extends AbstractIntegrationTest {
     private static final String PING_PATH = "/api/v1/proxy/ping";
     private static final String API_KEY_HEADER = "X-API-Key";
 
-    @Autowired
-    private TestRestTemplate restTemplate;
+    private final TestRestTemplate restTemplate;
+    private final DepartmentRepository departmentRepository;
+    private final ApiKeyRepository apiKeyRepository;
+    private final UsageReceiptRepository usageReceiptRepository;
+    private final AiModelRepository aiModelRepository;
+    private final ApiKeyHasher apiKeyHasher;
+    private final RateLimiterService rateLimiterService;
 
     @Autowired
-    private DepartmentRepository departmentRepository;
-
-    @Autowired
-    private ApiKeyRepository apiKeyRepository;
-
-    @Autowired
-    private UsageReceiptRepository usageReceiptRepository;
-
-    @Autowired
-    private AiModelRepository aiModelRepository;
-
-    @Autowired
-    private ApiKeyHasher apiKeyHasher;
-
-    @Autowired
-    private RateLimiterService rateLimiterService;
+    SecurityAndRateLimitIntegrationTest(
+            TestRestTemplate restTemplate,
+            DepartmentRepository departmentRepository,
+            ApiKeyRepository apiKeyRepository,
+            UsageReceiptRepository usageReceiptRepository,
+            AiModelRepository aiModelRepository,
+            ApiKeyHasher apiKeyHasher,
+            RateLimiterService rateLimiterService
+    ) {
+        this.restTemplate = restTemplate;
+        this.departmentRepository = departmentRepository;
+        this.apiKeyRepository = apiKeyRepository;
+        this.usageReceiptRepository = usageReceiptRepository;
+        this.aiModelRepository = aiModelRepository;
+        this.apiKeyHasher = apiKeyHasher;
+        this.rateLimiterService = rateLimiterService;
+    }
 
     @BeforeEach
     void cleanState() {
@@ -166,6 +174,37 @@ class SecurityAndRateLimitIntegrationTest extends AbstractIntegrationTest {
         assertEquals(200, responseB.getStatusCode().value());
         assertEquals("2", responseB.getHeaders().getFirst("X-RateLimit-Limit"));
         assertEquals("1", responseB.getHeaders().getFirst("X-RateLimit-Remaining"));
+    }
+
+    @Test
+    void deniedRouteReturnsProblemDetailJson() {
+        ResponseEntity<String> response = restTemplate.getForEntity("/api/v1/unknown", String.class);
+
+        assertThat(response.getStatusCode()).isIn(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN);
+        assertThat(response.getHeaders().getContentType()).isNotNull();
+        assertThat(response.getHeaders().getContentType().isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)).isTrue();
+        assertThat(response.getBody()).contains("\"status\":").contains("\"title\":");
+    }
+
+    @Test
+    void unknownProxyEndpointWithValidKeyReturns404ProblemDetail() {
+        Department department = seedDepartment("Valid Dept", 5);
+        String rawKey = "valid-key-" + UUID.randomUUID();
+        apiKeyRepository.save(new ApiKey(department, apiKeyHasher.sha256Hex(rawKey), "sai_test_val", "test-404"));
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-API-Key", rawKey);
+
+        ResponseEntity<String> response = restTemplate.exchange(
+                "/api/v1/proxy/does-not-exist",
+                HttpMethod.GET,
+                new HttpEntity<>(headers),
+                String.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(response.getHeaders().getContentType()).isNotNull();
+        assertThat(response.getHeaders().getContentType().isCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON)).isTrue();
+        assertThat(response.getBody()).contains("\"status\":404");
     }
 
     private Department seedDepartment(String name, int rpmLimit) {

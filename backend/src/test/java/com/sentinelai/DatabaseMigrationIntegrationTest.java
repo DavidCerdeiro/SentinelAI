@@ -32,20 +32,26 @@ class DatabaseMigrationIntegrationTest extends AbstractIntegrationTest {
     private static final String DEPARTMENT_NAME = "Engineering";
     private static final String API_KEY_HASH = "0123456789abcdef".repeat(4);
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final JdbcTemplate jdbcTemplate;
+    private final DepartmentRepository departmentRepository;
+    private final ApiKeyRepository apiKeyRepository;
+    private final AiModelRepository aiModelRepository;
+    private final UsageReceiptRepository usageReceiptRepository;
 
     @Autowired
-    private DepartmentRepository departmentRepository;
-
-    @Autowired
-    private ApiKeyRepository apiKeyRepository;
-
-    @Autowired
-    private AiModelRepository aiModelRepository;
-
-    @Autowired
-    private UsageReceiptRepository usageReceiptRepository;
+    DatabaseMigrationIntegrationTest(
+            JdbcTemplate jdbcTemplate,
+            DepartmentRepository departmentRepository,
+            ApiKeyRepository apiKeyRepository,
+            AiModelRepository aiModelRepository,
+            UsageReceiptRepository usageReceiptRepository
+    ) {
+        this.jdbcTemplate = jdbcTemplate;
+        this.departmentRepository = departmentRepository;
+        this.apiKeyRepository = apiKeyRepository;
+        this.aiModelRepository = aiModelRepository;
+        this.usageReceiptRepository = usageReceiptRepository;
+    }
 
     @BeforeEach
     void cleanDatabase() {

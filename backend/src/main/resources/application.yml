@@ -15,6 +15,9 @@ spring:
       ddl-auto: validate
   flyway:
     enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
 
 management:
   endpoints:

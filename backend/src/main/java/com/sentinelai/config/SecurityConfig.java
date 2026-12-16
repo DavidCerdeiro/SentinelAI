@@ -67,21 +67,28 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health").permitAll()
                         .requestMatchers("/api/v1/proxy/**").authenticated()
                         .anyRequest().denyAll())
-                .exceptionHandling(exception -> exception.authenticationEntryPoint(
-                        (request, response, authException) -> writeUnauthorized(response, objectMapper)))
+                .exceptionHandling(exception -> exception
+                        .authenticationEntryPoint((request, response, authException) ->
+                                writeProblem(response, objectMapper, HttpStatus.UNAUTHORIZED, "Unauthorized", "Missing or invalid API key"))
+                        .accessDeniedHandler((request, response, accessDeniedException) ->
+                                writeProblem(response, objectMapper, HttpStatus.FORBIDDEN, "Forbidden", "Access denied")))
                 .addFilterBefore(apiKeyAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterAfter(rateLimitFilter, ApiKeyAuthenticationFilter.class);
 
         return http.build();
     }
 
-    private static void writeUnauthorized(HttpServletResponse response, ObjectMapper objectMapper) throws IOException {
-        ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, UNAUTHORIZED_DETAIL);
-        problemDetail.setTitle("Unauthorized");
-
-        response.setStatus(HttpStatus.UNAUTHORIZED.value());
+    private void writeProblem(HttpServletResponse response,
+                              ObjectMapper objectMapper,
+                              HttpStatus status,
+                              String title,
+                              String detail) throws IOException {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setTitle(title);
+        response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        objectMapper.writeValue(response.getOutputStream(), problemDetail);
+        objectMapper.writeValue(response.getWriter(), problem);
     }
+
 }

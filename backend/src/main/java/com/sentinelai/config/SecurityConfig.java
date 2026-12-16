@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sentinelai.repository.ApiKeyRepository;
 import com.sentinelai.security.ApiKeyAuthenticationFilter;
 import com.sentinelai.security.ApiKeyHasher;
+import com.sentinelai.security.RateLimitFilter;
+import com.sentinelai.security.RateLimiterService;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -49,9 +51,11 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    ApiKeyRepository apiKeyRepository,
                                                    ApiKeyHasher apiKeyHasher,
+                                                   RateLimiterService rateLimiterService,
                                                    ObjectMapper objectMapper) throws Exception {
         ApiKeyAuthenticationFilter apiKeyAuthenticationFilter =
                 new ApiKeyAuthenticationFilter(apiKeyRepository, apiKeyHasher, objectMapper);
+        RateLimitFilter rateLimitFilter = new RateLimitFilter(rateLimiterService, objectMapper);
 
         http
                 .csrf(AbstractHttpConfigurer::disable)
@@ -65,7 +69,8 @@ public class SecurityConfig {
                         .anyRequest().denyAll())
                 .exceptionHandling(exception -> exception.authenticationEntryPoint(
                         (request, response, authException) -> writeUnauthorized(response, objectMapper)))
-                .addFilterBefore(apiKeyAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(apiKeyAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(rateLimitFilter, ApiKeyAuthenticationFilter.class);
 
         return http.build();
     }

@@ -8,6 +8,8 @@ import com.sentinelai.repository.AiModelRepository;
 import com.sentinelai.repository.ApiKeyRepository;
 import com.sentinelai.repository.DepartmentRepository;
 import com.sentinelai.repository.UsageReceiptRepository;
+import com.sentinelai.service.pii.MaskedPrompt;
+import com.sentinelai.service.pii.PiiMaskingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +39,7 @@ class DatabaseMigrationIntegrationTest extends AbstractIntegrationTest {
     private final ApiKeyRepository apiKeyRepository;
     private final AiModelRepository aiModelRepository;
     private final UsageReceiptRepository usageReceiptRepository;
+    private final PiiMaskingService piiMaskingService;
 
     @Autowired
     DatabaseMigrationIntegrationTest(
@@ -44,13 +47,15 @@ class DatabaseMigrationIntegrationTest extends AbstractIntegrationTest {
             DepartmentRepository departmentRepository,
             ApiKeyRepository apiKeyRepository,
             AiModelRepository aiModelRepository,
-            UsageReceiptRepository usageReceiptRepository
+            UsageReceiptRepository usageReceiptRepository,
+            PiiMaskingService piiMaskingService
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.departmentRepository = departmentRepository;
         this.apiKeyRepository = apiKeyRepository;
         this.aiModelRepository = aiModelRepository;
         this.usageReceiptRepository = usageReceiptRepository;
+        this.piiMaskingService = piiMaskingService;
     }
 
     @BeforeEach
@@ -122,19 +127,23 @@ class DatabaseMigrationIntegrationTest extends AbstractIntegrationTest {
                 new BigDecimal("0.600000")
         ));
 
+        MaskedPrompt maskedPrompt = piiMaskingService.mask(
+                "Contact alice@example.com or bob@example.com with DNI 12345678A"
+        );
+
         UsageReceipt receipt = UsageReceipt.create(
                 department,
                 apiKey,
                 aiModel,
-                "[EMAIL_0] hola [DNI_1]",
+                maskedPrompt,
                 10,
                 20,
-                new BigDecimal("0.000125"),
-                Map.of("EMAIL", 2, "DNI", 1)
+                new BigDecimal("0.000125")
         );
         UsageReceipt saved = usageReceiptRepository.saveAndFlush(receipt);
 
         UsageReceipt reloaded = usageReceiptRepository.findById(saved.getId()).orElseThrow();
+        assertEquals("Contact [EMAIL_1] or [EMAIL_2] with DNI [DNI_1]", reloaded.getMaskedPrompt());
         assertNotNull(reloaded.getTotalCost());
         assertEquals(0, new BigDecimal("0.000125").compareTo(reloaded.getTotalCost()));
         assertEquals(6, reloaded.getTotalCost().scale());

@@ -1,5 +1,6 @@
 package com.sentinelai.entity;
 
+import com.sentinelai.service.pii.MaskedPrompt;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -15,7 +16,6 @@ import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -26,7 +26,8 @@ import java.util.UUID;
  * <p><strong>PII contract (AGENTS.md):</strong> {@code masked_prompt} must only ever contain text
  * that has already passed through {@code PiiMaskingService}. Unmasked prompts are never persisted,
  * which is why this entity has no {@code raw_prompt} / {@code original_prompt} column and why the
- * only supported creation path is {@link #create(Department, ApiKey, AiModel, String, int, int, BigDecimal, Map)}.</p>
+ * only supported creation path is
+ * {@link #create(Department, ApiKey, AiModel, MaskedPrompt, int, int, BigDecimal)}.</p>
  */
 @Entity
 @Table(name = "usage_receipts")
@@ -76,30 +77,35 @@ public class UsageReceipt {
     }
 
     /**
-     * Creates a usage receipt.
+     * Creates a usage receipt from a {@link MaskedPrompt} produced by {@code PiiMaskingService}.
      *
-     * <p><strong>PII warning:</strong> {@code maskedPrompt} MUST be a prompt that has already been
-     * processed by {@code PiiMaskingService}. This factory must never receive raw user input, and
-     * callers must never reconstruct an unmasked prompt for persistence.</p>
+     * <p><strong>Compile-time PII guarantee (AGENTS.md):</strong> accepting {@link MaskedPrompt}
+     * instead of raw {@link String} prompt text ensures unmasked user prompts cannot reach
+     * PostgreSQL. Both {@code masked_prompt} and {@code redacted_entities_summary} are extracted
+     * directly from the supplied {@link MaskedPrompt}.</p>
      *
-     * @param department              owning department, never {@code null}
-     * @param apiKey                  API key used for the request, never {@code null}
-     * @param aiModel                 AI model that served the request, never {@code null}
-     * @param maskedPrompt            prompt already masked by {@code PiiMaskingService}, never {@code null}
-     * @param promptTokens            non-negative prompt token count
-     * @param completionTokens        non-negative completion token count
-     * @param totalCost               non-negative total cost, {@code NUMERIC(14, 6)}
-     * @param redactedEntitiesSummary count of redacted entities per PII type; {@code null} becomes empty
+     * @param department       owning department, never {@code null}
+     * @param apiKey           API key used for the request, never {@code null}
+     * @param aiModel          AI model that served the request, never {@code null}
+     * @param maskedPrompt     immutable value object produced by {@code PiiMaskingService}, never {@code null}
+     * @param promptTokens     non-negative prompt token count
+     * @param completionTokens non-negative completion token count
+     * @param totalCost        non-negative total cost, {@code NUMERIC(14, 6)}
      * @return a new, not yet persisted receipt
      */
     public static UsageReceipt create(Department department,
                                       ApiKey apiKey,
                                       AiModel aiModel,
-                                      String maskedPrompt,
+                                      MaskedPrompt maskedPrompt,
                                       int promptTokens,
                                       int completionTokens,
-                                      BigDecimal totalCost,
-                                      Map<String, Integer> redactedEntitiesSummary) {
+                                      BigDecimal totalCost) {
+        Objects.requireNonNull(department, "department must not be null");
+        Objects.requireNonNull(apiKey, "apiKey must not be null");
+        Objects.requireNonNull(aiModel, "aiModel must not be null");
+        Objects.requireNonNull(maskedPrompt, "maskedPrompt must not be null");
+        Objects.requireNonNull(totalCost, "totalCost must not be null");
+
         if (promptTokens < 0) {
             throw new IllegalArgumentException("promptTokens must not be negative");
         }
@@ -112,16 +118,14 @@ public class UsageReceipt {
 
         UsageReceipt receipt = new UsageReceipt();
         receipt.id = UUID.randomUUID();
-        receipt.department = Objects.requireNonNull(department, "department must not be null");
-        receipt.apiKey = Objects.requireNonNull(apiKey, "apiKey must not be null");
-        receipt.aiModel = Objects.requireNonNull(aiModel, "aiModel must not be null");
-        receipt.maskedPrompt = Objects.requireNonNull(maskedPrompt, "maskedPrompt must not be null");
+        receipt.department = department;
+        receipt.apiKey = apiKey;
+        receipt.aiModel = aiModel;
+        receipt.maskedPrompt = maskedPrompt.maskedText();
         receipt.promptTokens = promptTokens;
         receipt.completionTokens = completionTokens;
-        receipt.totalCost = Objects.requireNonNull(totalCost, "totalCost must not be null");
-        receipt.redactedEntitiesSummary = redactedEntitiesSummary == null
-                ? Collections.emptyMap()
-                : Collections.unmodifiableMap(new LinkedHashMap<>(redactedEntitiesSummary));
+        receipt.totalCost = totalCost;
+        receipt.redactedEntitiesSummary = maskedPrompt.redactedEntitiesSummary();
         receipt.createdAt = Instant.now();
         return receipt;
     }

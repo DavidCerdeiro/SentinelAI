@@ -10,6 +10,7 @@ import jakarta.persistence.Version;
 import org.hibernate.Hibernate;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -24,6 +25,11 @@ import java.util.UUID;
 @Entity
 @Table(name = "departments")
 public class Department {
+
+    private static final int MONETARY_SCALE = 6;
+    private static final BigDecimal ONE_HUNDRED = BigDecimal.valueOf(100);
+    private static final BigDecimal ZERO_SCALED = BigDecimal.ZERO.setScale(MONETARY_SCALE, RoundingMode.HALF_UP);
+    private static final BigDecimal ONE_HUNDRED_SCALED = ONE_HUNDRED.setScale(MONETARY_SCALE, RoundingMode.HALF_UP);
 
     @Id
     @Column(name = "id", nullable = false, updatable = false)
@@ -151,6 +157,106 @@ public class Department {
 
     public Instant getUpdatedAt() {
         return updatedAt;
+    }
+
+    /**
+     * Returns {@code true} if accumulated spend has reached or exceeded {@code monthlyBudget}
+     * (including when {@code monthlyBudget} is zero).
+     */
+    public boolean hasReachedOrExceededBudget() {
+        return this.currentSpend.compareTo(this.monthlyBudget) >= 0;
+    }
+
+    /**
+     * Returns {@code true} if accumulated spend has reached or exceeded {@code alertThresholdPct}
+     * percent of {@code monthlyBudget}, evaluated via exact cross-multiplication to avoid
+     * division rounding artifacts.
+     */
+    public boolean hasReachedAlertThreshold() {
+        if (this.monthlyBudget.compareTo(BigDecimal.ZERO) <= 0) {
+            return true;
+        }
+        return this.currentSpend.multiply(ONE_HUNDRED)
+                .compareTo(this.monthlyBudget.multiply(BigDecimal.valueOf(this.alertThresholdPct))) >= 0;
+    }
+
+    /**
+     * Returns {@code true} if the department has remaining monthly budget and can accommodate
+     * {@code estimatedCost} without exceeding {@code monthlyBudget}.
+     */
+    public boolean canAccommodate(BigDecimal estimatedCost) {
+        BigDecimal normalized = requireNonNegative(estimatedCost, "estimatedCost");
+        if (hasReachedOrExceededBudget()) {
+            return false;
+        }
+        return this.currentSpend.add(normalized).compareTo(this.monthlyBudget) <= 0;
+    }
+
+    /**
+     * Atomically adds a reserved estimated cost to {@code currentSpend} at scale 6
+     * ({@link RoundingMode#HALF_UP}).
+     */
+    public void reserveSpend(BigDecimal estimatedCost) {
+        BigDecimal normalized = requireNonNegative(estimatedCost, "estimatedCost");
+        this.currentSpend = normalizeMonetary(this.currentSpend.add(normalized));
+    }
+
+    /**
+     * Reconciles a previously reserved amount against the actual {@code exactCost} of a completed
+     * AI call ({@code currentSpend - reservedAmount + exactCost}), clamping at {@code 0.000000}.
+     */
+    public void reconcileSpend(BigDecimal reservedAmount, BigDecimal exactCost) {
+        BigDecimal normalizedReserved = requireNonNegative(reservedAmount, "reservedAmount");
+        BigDecimal normalizedExact = requireNonNegative(exactCost, "exactCost");
+        BigDecimal reconciled = this.currentSpend.subtract(normalizedReserved).add(normalizedExact);
+        this.currentSpend = reconciled.signum() < 0 ? ZERO_SCALED : normalizeMonetary(reconciled);
+    }
+
+    /**
+     * Releases a previously reserved amount after a failed or aborted AI call
+     * ({@code currentSpend - reservedAmount}), clamping at {@code 0.000000}.
+     */
+    public void releaseSpend(BigDecimal reservedAmount) {
+        BigDecimal normalizedReserved = requireNonNegative(reservedAmount, "reservedAmount");
+        BigDecimal released = this.currentSpend.subtract(normalizedReserved);
+        this.currentSpend = released.signum() < 0 ? ZERO_SCALED : normalizeMonetary(released);
+    }
+
+    /**
+     * Returns remaining monthly budget ({@code monthlyBudget - currentSpend}), clamped at
+     * {@code 0.000000} and scaled to 6 decimal places ({@link RoundingMode#HALF_UP}).
+     */
+    public BigDecimal calculateRemainingBudget() {
+        BigDecimal remaining = this.monthlyBudget.subtract(this.currentSpend);
+        return remaining.signum() < 0 ? ZERO_SCALED : normalizeMonetary(remaining);
+    }
+
+    /**
+     * Returns budget utilization as a percentage on the 0–100+ scale (matching
+     * {@code alertThresholdPct}), scaled to 6 decimal places ({@link RoundingMode#HALF_UP}).
+     * Guards against division by zero by returning {@code 100.000000} when {@code monthlyBudget}
+     * is zero.
+     */
+    public BigDecimal calculateUsagePercentage() {
+        if (this.monthlyBudget.compareTo(BigDecimal.ZERO) <= 0) {
+            return ONE_HUNDRED_SCALED;
+        }
+        return this.currentSpend.multiply(ONE_HUNDRED)
+                .divide(this.monthlyBudget, MONETARY_SCALE, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal normalizeMonetary(BigDecimal value) {
+        return value.setScale(MONETARY_SCALE, RoundingMode.HALF_UP);
+    }
+
+    private static BigDecimal requireNonNegative(BigDecimal value, String fieldName) {
+        if (value == null) {
+            throw new IllegalArgumentException(fieldName + " must not be null");
+        }
+        if (value.signum() < 0) {
+            throw new IllegalArgumentException(fieldName + " must not be negative");
+        }
+        return normalizeMonetary(value);
     }
 
     /**

@@ -19,6 +19,15 @@ spring:
     problemdetails:
       enabled: true
 
+sentinelai:
+  ai:
+    provider: ${SENTINELAI_AI_PROVIDER:mock}
+    base-url: ${SENTINELAI_AI_BASE_URL:https://api.openai.com}
+    completions-path: ${SENTINELAI_AI_COMPLETIONS_PATH:/v1/chat/completions}
+    api-key: ${SENTINELAI_AI_API_KEY:}
+    connect-timeout: ${SENTINELAI_AI_CONNECT_TIMEOUT:5s}
+    read-timeout: ${SENTINELAI_AI_READ_TIMEOUT:30s}
+
 management:
   endpoints:
     web:

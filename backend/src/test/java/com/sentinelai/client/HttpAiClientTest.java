@@ -194,6 +194,28 @@ class HttpAiClientTest {
                 "upstream response body must never appear in the exception message");
     }
 
+    @ParameterizedTest(name = "upstream HTTP {0} maps to a timeout AiProviderException")
+    @ValueSource(ints = {408, 504})
+    void upstreamTimeoutStatusIsMappedToTimeoutProviderException(int status) {
+        wireMock.stubFor(post(urlEqualTo(COMPLETIONS_PATH))
+                .willReturn(aResponse()
+                        .withStatus(status)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"error\":{\"message\":\"" + UPSTREAM_SECRET_MARKER + "\"}}")));
+
+        AiProviderException exception = assertThrows(
+                AiProviderException.class,
+                () -> newClient(API_KEY, READ_TIMEOUT).complete(maskedPrompt(), MODEL)
+        );
+
+        assertTrue(exception.isTimeout(),
+                "upstream HTTP " + status + " must be flagged as a timeout");
+        assertEquals(Integer.valueOf(status), exception.getUpstreamStatusCode());
+        assertNoSecretLeak(exception);
+        assertFalse(exception.getMessage().contains(UPSTREAM_SECRET_MARKER),
+                "upstream response body must never appear in the exception message");
+    }
+
     // ---------------------------------------------------------------------
     // Malformed / incomplete 200 OK payloads
     // ---------------------------------------------------------------------

@@ -45,6 +45,54 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem;
     }
 
+    @ExceptionHandler(BudgetExceededException.class)
+    public ProblemDetail handleBudgetExceeded(BudgetExceededException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.PAYMENT_REQUIRED,
+                "Monthly budget exhausted for the authenticated department");
+        problem.setTitle("Payment Required");
+
+        // Solo metadatos numéricos seguros: nunca prompts, claves ni valores de campos rechazados
+        problem.setProperty("quotaStatus", "EXCEEDED");
+        problem.setProperty("currentSpent", ex.getCurrentSpent());
+        problem.setProperty("monthlyBudget", ex.getMonthlyBudget());
+        problem.setProperty("requestedAmount", ex.getRequestedAmount());
+        problem.setProperty("usagePercentage", ex.getUsagePercentage());
+
+        return problem;
+    }
+
+    @ExceptionHandler(ModelNotFoundException.class)
+    public ProblemDetail handleModelNotFound(ModelNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.NOT_FOUND,
+                "The requested AI model is unknown or inactive");
+        problem.setTitle("Not Found");
+        return problem;
+    }
+
+    @ExceptionHandler(DepartmentNotFoundException.class)
+    public ProblemDetail handleDepartmentNotFound(DepartmentNotFoundException ex) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(
+                HttpStatus.NOT_FOUND,
+                "The authenticated department no longer exists");
+        problem.setTitle("Not Found");
+        return problem;
+    }
+
+    @ExceptionHandler(AiProviderException.class)
+    public ProblemDetail handleAiProvider(AiProviderException ex) {
+        HttpStatus status = ex.isTimeout() ? HttpStatus.GATEWAY_TIMEOUT : HttpStatus.BAD_GATEWAY;
+        String detail = ex.isTimeout()
+                ? "The AI provider did not respond in time"
+                : "The AI provider request failed";
+
+        // Nunca se exponen cabeceras, claves ni payloads del proveedor
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setTitle(status.getReasonPhrase());
+        return problem;
+    }
+
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(

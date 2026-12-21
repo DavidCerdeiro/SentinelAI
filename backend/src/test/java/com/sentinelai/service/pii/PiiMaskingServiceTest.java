@@ -2,12 +2,14 @@ package com.sentinelai.service.pii;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PiiMaskingServiceTest {
@@ -99,6 +101,84 @@ class PiiMaskingServiceTest {
 
         assertEquals("[IBAN_1], [IBAN_2] and [IBAN_3].", maskedPrompt.maskedText());
         assertEquals(Map.of("IBAN", 3), maskedPrompt.redactedEntitiesSummary());
+    }
+
+    @Test
+    void masksMixedCaseGroupedAndCompactIbans() {
+        MaskedPrompt maskedPrompt = piiMaskingService.mask(
+                "Accounts: Es79 nwbk 6016 1331 9268 19, de89 3704 0044 0532 0130 00 "
+                        + "and es91 2100 0418 4502 0005 1332."
+        );
+
+        assertEquals(
+                "Accounts: [IBAN_1], [IBAN_2] and [IBAN_3].",
+                maskedPrompt.maskedText()
+        );
+        assertEquals(Map.of("IBAN", 3), maskedPrompt.redactedEntitiesSummary());
+    }
+
+    @Test
+    void masksMixedCaseCompactIbans() {
+        MaskedPrompt maskedPrompt = piiMaskingService.mask(
+                "Compact: es9121000418450200051332, De89370400440532013000."
+        );
+
+        assertEquals("Compact: [IBAN_1], [IBAN_2].", maskedPrompt.maskedText());
+        assertEquals(Map.of("IBAN", 2), maskedPrompt.redactedEntitiesSummary());
+    }
+
+    @Test
+    void deduplicatesMixedCaseIbanVariants() {
+        MaskedPrompt maskedPrompt = piiMaskingService.mask(
+                "Accounts Es79 nwbk 6016 1331 9268 19, ES79 NWBK 6016 1331 9268 19 "
+                        + "and es79nwbk60161331926819."
+        );
+
+        assertEquals(
+                "Accounts [IBAN_1], [IBAN_1] and [IBAN_1].",
+                maskedPrompt.maskedText()
+        );
+        assertEquals(Map.of("IBAN", 3), maskedPrompt.redactedEntitiesSummary());
+    }
+
+    @Test
+    void mixedCaseIbansDoNotSwallowTrailingWordsOrCurrency() {
+        MaskedPrompt maskedPrompt = piiMaskingService.mask(
+                "Pay de89 3704 0044 0532 0130 00 EUR now and "
+                        + "es91 2100 0418 4502 0005 1332 tomorrow."
+        );
+
+        assertEquals(
+                "Pay [IBAN_1] EUR now and [IBAN_2] tomorrow.",
+                maskedPrompt.maskedText()
+        );
+        assertEquals(Map.of("IBAN", 2), maskedPrompt.redactedEntitiesSummary());
+    }
+
+    @Test
+    void masksMixedCaseIbanInLongPromptQuicklyWithoutReDoS() {
+        String iban = "Es79 nwbk 6016 1331 9268 19";
+        StringBuilder rawPrompt = new StringBuilder(32_000);
+        rawPrompt.append("ES91").append(" A".repeat(10_000));
+        String filler = "Quarterly roadmap without personal data. ";
+        int targetLength = 32_000 - iban.length() - 1;
+        while (rawPrompt.length() < targetLength) {
+            rawPrompt.append(filler);
+        }
+        rawPrompt.setLength(targetLength);
+        rawPrompt.append(' ').append(iban);
+
+        String prompt = rawPrompt.toString();
+        assertEquals(32_000, prompt.length());
+
+        MaskedPrompt maskedPrompt = assertTimeoutPreemptively(
+                Duration.ofSeconds(2),
+                () -> piiMaskingService.mask(prompt)
+        );
+
+        assertTrue(maskedPrompt.maskedText().contains("[IBAN_1]"));
+        assertFalse(maskedPrompt.maskedText().contains(iban));
+        assertEquals(Map.of("IBAN", 1), maskedPrompt.redactedEntitiesSummary());
     }
 
     @Test

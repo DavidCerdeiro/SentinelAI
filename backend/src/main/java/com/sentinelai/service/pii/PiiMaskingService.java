@@ -63,19 +63,20 @@ public class PiiMaskingService {
     private static final int INTERNATIONAL_PHONE_MAX_DIGITS = 15;
 
     /**
-     * IBAN matcher covering:
-     * 1) Uppercase Spanish/international IBANs (compact or grouped with spaces/hyphens),
-     *    requiring trailing grouped segments to contain at least one digit so following words
-     *    such as "EUR" or "ASAP" are never swallowed.
-     * 2) Lowercase compact/grouped IBANs.
-     * 3) Any-case all-numeric BBAN IBANs (including Spanish ES + 22 digits in any casing).
-     * Normalized length (15-34) and minimum digit count are enforced post-match.
+     * IBAN matcher covering mixed-case Spanish/international IBANs in compact or grouped
+     * (spaces/hyphens) form, plus any-case all-numeric BBAN IBANs (including Spanish
+     * ES + 22 digits). Trailing grouped segments must contain at least one digit so following
+     * words such as "EUR" or "now" are never swallowed. All quantifiers are bounded to the
+     * maximum IBAN length to prevent catastrophic backtracking (ReDoS). Normalized length
+     * (15-34) and minimum digit count are enforced post-match.
      */
     private static final Pattern IBAN_PATTERN = Pattern.compile(
             "(?<![A-Za-z0-9_@])(?:"
-                    + "[A-Z]{2}\\d{2}(?:[A-Z0-9]{11,}|(?:[ -]?[A-Z]{1,4})?(?:[ -](?=[A-Z0-9]*\\d)[A-Z0-9]{1,30})+)"
-                    + "|[a-z]{2}\\d{2}(?:[a-z0-9]{11,}|(?:[ -][a-z]{4})?(?:[ -](?=[a-z0-9]*\\d)[a-z0-9]{1,30})+)"
-                    + "|[A-Za-z]{2}\\d{2}(?:[ -]?\\d){11,}"
+                    + "[A-Za-z]{2}\\d{2}(?:"
+                    + "[A-Za-z0-9]{11,30}"
+                    + "|(?:[ -]?[A-Za-z]{1,4})?(?:[ -](?=[A-Za-z0-9]{0,29}\\d)[A-Za-z0-9]{1,30}){1,30}"
+                    + "|(?:[ -]?\\d){11,30}"
+                    + ")"
                     + ")(?![A-Za-z0-9_@])"
     );
 

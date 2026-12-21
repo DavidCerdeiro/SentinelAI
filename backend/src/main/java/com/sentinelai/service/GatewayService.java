@@ -89,25 +89,24 @@ public class GatewayService {
                 authenticatedDepartment.departmentId(), estimatedCost);
 
         AiCompletionResult completion;
-        BigDecimal exactCost;
+        BudgetSettlementResult settlement;
         try {
             completion = aiClient.complete(maskedPrompt, model);
-            exactCost = costService.calculateExactCost(
+            BigDecimal exactCost = costService.calculateExactCost(
                     model, completion.inputTokens(), completion.outputTokens());
+            settlement = budgetService.settleAndRecordUsage(
+                    reservation,
+                    authenticatedDepartment.apiKeyId(),
+                    model,
+                    maskedPrompt,
+                    completion.inputTokens(),
+                    completion.outputTokens(),
+                    exactCost
+            );
         } catch (RuntimeException ex) {
             releaseReservation(reservation, ex);
             throw ex;
         }
-
-        BudgetSettlementResult settlement = budgetService.settleAndRecordUsage(
-                reservation,
-                authenticatedDepartment.apiKeyId(),
-                model,
-                maskedPrompt,
-                completion.inputTokens(),
-                completion.outputTokens(),
-                exactCost
-        );
 
         return toResponse(model, maskedPrompt, completion, settlement);
     }

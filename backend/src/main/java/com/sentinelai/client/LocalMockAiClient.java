@@ -24,7 +24,7 @@ import java.util.stream.Collectors;
         matchIfMissing = true)
 public class LocalMockAiClient implements AiClient {
 
-    private static final double CHARS_PER_TOKEN = 4.0;
+    private static final int CHARS_PER_TOKEN = 4;
 
     @Override
     public AiCompletionResult complete(MaskedPrompt maskedPrompt, AiModel model) {
@@ -64,6 +64,9 @@ public class LocalMockAiClient implements AiClient {
     }
 
     private static int estimateTokens(int characterCount) {
-        return Math.max(1, (int) Math.ceil(characterCount / CHARS_PER_TOKEN));
+        if (characterCount <= 0) {
+            return 1;
+        }
+        return (characterCount + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;
     }
 }

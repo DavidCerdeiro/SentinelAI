@@ -15,6 +15,8 @@ import com.sentinelai.security.ApiKeyHasher;
 import com.sentinelai.security.RateLimiterService;
 import com.sentinelai.service.CostService;
 import com.sentinelai.service.budget.QuotaStatus;
+import com.sentinelai.service.pii.MaskedPrompt;
+import com.sentinelai.service.pii.PiiMaskingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -76,6 +78,7 @@ class GatewayHttpProviderIntegrationTest extends AbstractIntegrationTest {
 
     private static final int PROMPT_TOKENS = 42;
     private static final int COMPLETION_TOKENS = 17;
+    private static final int OVERRUN_COMPLETION_TOKENS = 1000;
     private static final BigDecimal INITIAL_SPEND = new BigDecimal("1.000000");
     private static final BigDecimal MONTHLY_BUDGET = new BigDecimal("100.000000");
 
@@ -103,6 +106,7 @@ class GatewayHttpProviderIntegrationTest extends AbstractIntegrationTest {
     private final ApiKeyHasher apiKeyHasher;
     private final RateLimiterService rateLimiterService;
     private final CostService costService;
+    private final PiiMaskingService piiMaskingService;
 
     @Autowired
     GatewayHttpProviderIntegrationTest(TestRestTemplate restTemplate,
@@ -112,7 +116,8 @@ class GatewayHttpProviderIntegrationTest extends AbstractIntegrationTest {
                                        AiModelRepository aiModelRepository,
                                        ApiKeyHasher apiKeyHasher,
                                        RateLimiterService rateLimiterService,
-                                       CostService costService) {
+                                       CostService costService,
+                                       PiiMaskingService piiMaskingService) {
         this.restTemplate = restTemplate;
         this.jdbcTemplate = jdbcTemplate;
         this.departmentRepository = departmentRepository;
@@ -121,6 +126,7 @@ class GatewayHttpProviderIntegrationTest extends AbstractIntegrationTest {
         this.apiKeyHasher = apiKeyHasher;
         this.rateLimiterService = rateLimiterService;
         this.costService = costService;
+        this.piiMaskingService = piiMaskingService;
     }
 
     @BeforeEach
@@ -256,6 +262,67 @@ class GatewayHttpProviderIntegrationTest extends AbstractIntegrationTest {
     }
 
     // ---------------------------------------------------------------------
+    // Over-budget settlement
+    // ---------------------------------------------------------------------
+
+    @Test
+    void overBudgetSettlementBillsExactCostAndBlocksSubsequentRequests() {
+        AiModel model = seedModel("it-http-overrun-" + UUID.randomUUID());
+        MaskedPrompt maskedPrompt = piiMaskingService.mask(RAW_PROMPT);
+        BigDecimal reservedAmount = costService.estimateReservationCost(model, maskedPrompt);
+        BigDecimal exactCost = costService.calculateExactCost(
+                model, PROMPT_TOKENS, OVERRUN_COMPLETION_TOKENS);
+        assertTrue(exactCost.compareTo(reservedAmount) > 0,
+                "fixture must bill more than the 512-token reservation");
+
+        Department department = seedDepartmentWithBudget("HTTP Overrun", reservedAmount);
+        String apiKey = seedApiKey(department);
+        wireMock.stubFor(post(urlEqualTo(COMPLETIONS_PATH))
+                .willReturn(okJson(validCompletion(
+                        model.getModelCode(), OVERRUN_COMPLETION_TOKENS))));
+
+        ResponseEntity<GatewayResponse> response = postCompletion(
+                apiKey, model.getModelCode(), RAW_PROMPT);
+
+        assertEquals(200, response.getStatusCode().value(),
+                "settlement must succeed and bill the exact over-budget cost");
+        assertEquals("EXCEEDED", response.getHeaders().getFirst(QUOTA_STATUS_HEADER));
+        GatewayResponse body = response.getBody();
+        assertNotNull(body);
+        assertEquals(QuotaStatus.EXCEEDED, body.quota().status());
+        assertEquals(0, body.quota().remainingBudget().compareTo(BigDecimal.ZERO));
+        assertEquals(6, body.quota().remainingBudget().scale());
+        assertTrue(body.quota().warningActive());
+        assertEquals(0, body.quota().currentSpent().compareTo(exactCost));
+        assertEquals(0, body.cost().compareTo(exactCost));
+
+        // PostgreSQL records the exact billed spend and the usage receipt.
+        BigDecimal storedSpend = readSpend(department.getId());
+        assertEquals(0, storedSpend.compareTo(exactCost));
+        assertTrue(storedSpend.compareTo(reservedAmount) > 0,
+                "settled spend must exceed the original reservation");
+        assertEquals(1, receiptCount(department.getId()));
+        BigDecimal storedCost = jdbcTemplate.queryForObject(
+                "SELECT total_cost FROM usage_receipts WHERE id = ?",
+                BigDecimal.class,
+                body.receiptId());
+        assertNotNull(storedCost);
+        assertEquals(0, storedCost.compareTo(exactCost));
+
+        // The next request for the same department is blocked before the provider call.
+        ResponseEntity<String> blocked = postCompletionRaw(apiKey, model.getModelCode(), RAW_PROMPT);
+        assertEquals(402, blocked.getStatusCode().value());
+        assertProblemJson(blocked, 402);
+        assertNotNull(blocked.getBody());
+        assertTrue(blocked.getBody().contains("\"quotaStatus\":\"EXCEEDED\""));
+        assertEquals(0, readSpend(department.getId()).compareTo(exactCost),
+                "a blocked request must not modify settled spend");
+        assertEquals(1, receiptCount(department.getId()));
+        assertEquals(1, wireMock.findAll(postRequestedFor(urlEqualTo(COMPLETIONS_PATH))).size(),
+                "the blocked request must never reach the AI provider");
+    }
+
+    // ---------------------------------------------------------------------
     // Fixtures and helpers
     // ---------------------------------------------------------------------
 
@@ -268,6 +335,15 @@ class GatewayHttpProviderIntegrationTest extends AbstractIntegrationTest {
         );
         department.setCurrentSpend(initialSpend);
         return departmentRepository.saveAndFlush(department);
+    }
+
+    private Department seedDepartmentWithBudget(String label, BigDecimal monthlyBudget) {
+        return departmentRepository.saveAndFlush(new Department(
+                label + " " + UUID.randomUUID(),
+                monthlyBudget,
+                (short) 80,
+                100
+        ));
     }
 
     private String seedApiKey(Department department) {
@@ -330,6 +406,10 @@ class GatewayHttpProviderIntegrationTest extends AbstractIntegrationTest {
     }
 
     private static String validCompletion(String modelCode) {
+        return validCompletion(modelCode, COMPLETION_TOKENS);
+    }
+
+    private static String validCompletion(String modelCode, int completionTokens) {
         return """
                 {
                   "id": "chatcmpl-integration-test",
@@ -347,12 +427,16 @@ class GatewayHttpProviderIntegrationTest extends AbstractIntegrationTest {
                     }
                   ],
                   "usage": {
-                    "prompt_tokens": 42,
-                    "completion_tokens": 17,
-                    "total_tokens": 59
+                    "prompt_tokens": %d,
+                    "completion_tokens": %d,
+                    "total_tokens": %d
                   }
                 }
-                """.formatted(modelCode);
+                """.formatted(
+                modelCode,
+                PROMPT_TOKENS,
+                completionTokens,
+                PROMPT_TOKENS + completionTokens);
     }
 
     private static void assertNoRawPii(String text) {

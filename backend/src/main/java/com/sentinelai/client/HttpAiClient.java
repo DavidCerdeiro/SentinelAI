@@ -7,6 +7,7 @@ import com.sentinelai.exception.AiProviderException;
 import com.sentinelai.service.pii.MaskedPrompt;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -82,10 +83,15 @@ public class HttpAiClient implements AiClient {
                     .retrieve()
                     .body(ChatCompletionResponse.class);
         } catch (RestClientResponseException exception) {
+            int statusCode = exception.getStatusCode().value();
+            boolean timeout = statusCode == HttpStatus.REQUEST_TIMEOUT.value()
+                    || statusCode == HttpStatus.GATEWAY_TIMEOUT.value();
             throw new AiProviderException(
-                    "AI provider returned HTTP " + exception.getStatusCode().value(),
-                    false,
-                    exception.getStatusCode().value(),
+                    timeout
+                            ? "AI provider request timed out"
+                            : "AI provider returned HTTP " + statusCode,
+                    timeout,
+                    statusCode,
                     exception);
         } catch (ResourceAccessException exception) {
             boolean timeout = causedByTimeout(exception);
